@@ -5,7 +5,7 @@
  *     ./csim [-hv] -s <s> -E <E> -b <b> -t <tracefile>
  *
  * The cache has S = 2^s sets, E lines per set and B = 2^b byte blocks.
- * Replacement is LRU. Assume each access stays within one block.
+ * Replacement is LRU(Least recently used). Assume each access stays within one block.
  * The template parses arguments, allocates and frees the cache, and reads
  * the trace. Replay skips instruction loads (I) and treats a modify (M)
  * as two accesses to the same address. printSummary() prints the totals
@@ -49,7 +49,7 @@ static void usage(const char *prog)
 }
 
 /*
- * TODO: Simulate one data access at addr.
+ * TODO: Simulate one data access at addr. 访存
  * Extract the set index and tag, then update the cache state and counters
  * for a hit, a miss, or a miss with an LRU eviction. An eviction also counts
  * as a miss. Handle s == 0 and s + b == 64 without shifting by 64 bits.
@@ -58,8 +58,52 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    /* 拆地址 */
+    size_t set = 0;
+    uint64_t tag = 0;
+
+    if (s > 0)
+        set = (size_t)((addr >> b) & ((1ULL << s) - 1));
+    if (s + b < 64)
+        tag = addr >> (s + b);
+
+    line_t *group = cache + set * (size_t)E;
+
+    /* 通过比较tag查找 */
+    for (int i = 0; i < E; i++) {
+        if (group[i].valid && group[i].tag == tag) {
+            hits++;
+            group[i].last_used = ++tick;
+            if (verbose)
+                printf(" hit");
+            return;
+        }
+    }
+
+    /* 缺失：优先使用组内的空行 */
+    misses++;
+    for (int i = 0; i < E; i++) {
+        if (!group[i].valid) {
+            group[i].valid = 1;
+            group[i].tag = tag;
+            group[i].last_used = ++tick;
+            if (verbose)
+                printf(" miss");
+            return;
+        }
+    }
+
+    /* 组已满：按 LRU 淘汰 last_used 最小的那一行 */
+    int victim = 0;
+    for (int i = 1; i < E; i++)
+        if (group[i].last_used < group[victim].last_used)
+            victim = i;
+
+    group[victim].tag = tag;
+    group[victim].last_used = ++tick;
+    evictions++;
+    if (verbose)
+        printf(" miss eviction");
 }
 
 /* replay - run every data access in the trace through the cache */

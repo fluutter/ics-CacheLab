@@ -22,6 +22,57 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N]);
 char transpose_submit_desc[] = "Transpose submission";
 void transpose_submit(int M, int N, int A[N][M], int B[M][N])
 {
+    int i, j, k, t;
+    //int v[8]; 
+    int a[8], b[4];         /* 8 个 int，占 8 个局部变量名额 */
+
+    if (M == 32 && N == 32) {
+        for (i = 0; i < 32; i += 8)
+            for (j = 0; j < 32; j += 8)
+                for (k = i; k < i + 8; k++) {
+                    for (t = 0; t < 8; t++)
+                        a[t] = A[k][j + t];
+                    for (t = 0; t < 8; t++)
+                        B[j + t][k] = a[t];
+                }
+    }
+    else if (M == 64 && N == 64) {
+    for (i = 0; i < 64; i += 8)
+        for (j = 0; j < 64; j += 8) {
+            /* 阶段 1：A 的上 4 行，右半暂存到 B 的右上 */
+            for (k = 0; k < 4; k++) {
+                for (t = 0; t < 8; t++) a[t] = A[i + k][j + t];
+                for (t = 0; t < 4; t++) B[j + t][i + k] = a[t];
+                for (t = 0; t < 4; t++) B[j + t][i + k + 4] = a[4 + t];
+            }
+            /* 阶段 2：读回暂存，与 A 的左下交换位置 */
+            for (k = 0; k < 4; k++) {
+                for (t = 0; t < 4; t++) b[t] = B[j + k][i + 4 + t];   /* 先读回 */
+                for (t = 0; t < 4; t++) a[t] = A[i + 4 + t][j + k];
+                for (t = 0; t < 4; t++) B[j + k][i + 4 + t] = a[t];    /* 覆盖暂存区 */
+                for (t = 0; t < 4; t++) B[j + 4 + k][i + t] = b[t];    /* 暂存值归位 */
+            }
+            /* 阶段 3：A 的右下 → B 的右下 */
+            for (k = 0; k < 4; k++) {
+                for (t = 0; t < 4; t++) a[t] = A[i + 4 + t][j + 4 + k];
+                for (t = 0; t < 4; t++) B[j + 4 + k][i + 4 + t] = a[t];
+            }
+        }
+    } 
+    else {
+        /* 61x67：不规则尺寸，行方向 16、列方向 8，带边界检查 */
+        for (i = 0; i < N; i += 16)
+            for (j = 0; j < M; j += 8) {
+                int hi = (i + 16 < N) ? i + 16 : N;
+                int wi = (j + 8 < M) ? j + 8 : M;
+                for (k = i; k < hi; k++) {
+                    for (t = j; t < wi; t++)
+                        a[t - j] = A[k][t];
+                    for (t = j; t < wi; t++)
+                        B[t][k] = a[t - j];
+                }
+            }
+    }
 }
 
 /*
